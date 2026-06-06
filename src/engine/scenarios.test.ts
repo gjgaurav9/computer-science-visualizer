@@ -98,9 +98,22 @@ describe('S4 — setTimeout(0) vs setImmediate (NODE-ONLY, non-deterministic)', 
   })
 
   // Deterministic half of S4: inside an I/O (poll-phase) callback,
-  // setImmediate ALWAYS beats setTimeout(0). Needs a poll-phase I/O source
-  // in the VM — pending GATE 0 decision on how to expose it (see gate notes).
-  it.todo('node: inside an I/O callback, setImmediate deterministically first')
+  // setImmediate ALWAYS beats setTimeout(0). The simulated fs.readFile host fn
+  // (Agent A, user-approved) completes in the poll phase; setImmediate's check
+  // phase runs in the same loop iteration (right after poll), while setTimeout
+  // waits for the timers phase of the NEXT iteration → immediate first.
+  it('node: inside an I/O callback, setImmediate deterministically first', async () => {
+    const code = `fs.readFile('/etc/data', (err, data) => {
+  setTimeout(() => console.log('timeout'), 0);
+  setImmediate(() => console.log('immediate'));
+});`
+    const events = await runProgram(code, { host: 'node', nodeVersion: '18' })
+    expect(logs(events)).toEqual(['immediate', 'timeout'])
+    // the I/O callback ran in the poll phase; check phase (setImmediate) follows
+    const phases = events.filter((e) => e.t === 'PHASE_ENTER').map((e) => e.phase)
+    expect(phases).toContain('poll')
+    expect(phases).toContain('check')
+  })
 
   it('browser: real ReferenceError for setImmediate', async () => {
     const events = await runProgram(S4, { host: 'browser' })
